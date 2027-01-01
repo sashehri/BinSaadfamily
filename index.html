@@ -28,9 +28,13 @@ main{position:relative;flex:1;min-height:0;border-top:1px solid #e3d5ae}
 #canvas .node{cursor:pointer;outline:none}
 #canvas .node:focus-visible rect.box{stroke:#2563eb;stroke-width:3}
 #list{overflow:auto;padding:8px 10px 70px}
-#list ul{list-style:none;margin-inline-start:12px;padding-inline-start:8px;border-inline-start:2px solid var(--c,#c8a14a)}
-#list>ul{margin:0;border:0;padding:0}
-#list button{display:block;width:100%;text-align:start;margin:4px 0;border-inline-start:6px solid var(--c,#0b3d2e)}
+#list ul{list-style:none}
+#list ul ul{padding-inline-start:28px}
+#list li{position:relative;padding-top:8px}
+#list ul ul>li::before{content:"";position:absolute;inset-inline-start:-14px;top:0;bottom:0;border-inline-start:2px solid var(--c)}
+#list ul ul>li:last-child::before{bottom:auto;height:30px}
+#list ul ul>li::after{content:"";position:absolute;inset-inline-start:-14px;top:30px;width:14px;border-top:2px solid var(--c)}
+#list button{display:block;width:100%;height:44px;text-align:start;white-space:nowrap}
 #list button.dead{background:#e5e7eb;color:#1f2937}
 #list button.hit{box-shadow:0 0 0 3px #c8a14a}
 #zoom{position:absolute;left:10px;bottom:10px;display:flex;flex-direction:column;gap:6px}
@@ -52,13 +56,14 @@ dialog p{margin:6px 0;line-height:1.7}
   #search{flex:1 1 140px} #branch{flex:0 1 180px}
   #zoom{flex-direction:row} #zoom button{width:38px;height:38px}
 }
+#paper{display:none}
 @media print{
-  @page{size:A4 landscape;margin:8mm}
+  body{height:auto;display:block;padding:0}
+  body>:not(#paper){display:none!important}
+  #paper{display:block}
+  #paper svg{display:block;width:100%;height:188mm}
+  #paper.portrait svg{height:272mm}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  body{height:auto;display:block}
-  nav,#zoom,#status,#list,dialog,header a{display:none!important}
-  main{border:0}
-  #canvas{display:block!important;position:static;height:165mm;overflow:hidden}
 }
 </style>
 </head>
@@ -94,6 +99,16 @@ dialog p{margin:6px 0;line-height:1.7}
       <form method="dialog"><button>إغلاق</button></form>
     </div>
   </dialog>
+  <dialog id="export">
+    <p>اختر اتجاه الصفحة</p>
+    <div class="actions">
+      <button type="button" data-o="portrait">طولي</button>
+      <button type="button" data-o="landscape">عرضي</button>
+      <form method="dialog"><button>إلغاء</button></form>
+    </div>
+  </dialog>
+  <div id="paper"></div>
+  <style id="page"></style>
   <script>
 // بيانات العائلة — عدّل هذا الملف فقط لإضافة أو تغيير الأفراد.
 // n = الاسم ، d: 1 = متوفى ، c = الأبناء بالترتيب.
@@ -134,7 +149,7 @@ window.FAMILY = {n:"سعد", d:1, c:[
 "use strict";
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8a5a00", "#1d6f5f", "#1f5c99", "#8b3a62", "#6b4fa0", "#a8452a"];
-const W = 116, H = 58, GX = 14, GY = 44, SY = 10, INDENT = 18;
+const W = 96, H = 66, GX = 10, GY = 44;
 const all = new Map();
 
 // ترقيم تلقائي وربط كل فرد بأبيه
@@ -159,52 +174,72 @@ const norm = (t) => t.trim()
 let base = root, selected = null, hits = new Set(), pos = new Map();
 let size = { w: 0, h: 0 }, view = { x: 0, y: 0, k: 1 };
 
-// ===== التخطيط: الأبناء الذين لا ذرية لهم يُرصّون عمودياً =====
-const stacked = (p) => p.kids.length > 0 && p.kids.every((k) => !k.kids.length);
-function width(p) {
-  if (!p.kids.length) return W;
-  if (stacked(p)) return W + INDENT;
-  return Math.max(W, p.kids.reduce((s, k) => s + width(k), 0) + GX * (p.kids.length - 1));
-}
+// ===== التخطيط: كل جيل في صف أفقي =====
+const gap = (p) => (p.code === "1.1" ? GX * 3 : GX); // مسافة أوسع بين الفروع الكبيرة
+const span = (p) => p.kids.reduce((s, k) => s + width(k), 0) + gap(p) * Math.max(0, p.kids.length - 1);
+const width = (p) => Math.max(W, span(p));
+const depth = (p) => 1 + Math.max(0, ...p.kids.map(depth));
 function place(p, left, y) {
   const w = width(p);
-  if (stacked(p)) {
-    pos.set(p, { x: left + INDENT / 2, y });
-    p.kids.forEach((k, i) => pos.set(k, { x: left, y: y + H + SY * 2 + i * (H + SY) }));
-    return;
-  }
-  const inner = p.kids.reduce((s, k) => s + width(k), 0) + GX * Math.max(0, p.kids.length - 1);
-  let right = left + (w + inner) / 2; // من اليمين إلى اليسار
-  p.kids.forEach((k) => { const kw = width(k); place(k, right - kw, y + H + GY); right -= kw + GX; });
+  let right = left + (w + span(p)) / 2; // من اليمين إلى اليسار
+  p.kids.forEach((k) => { const kw = width(k); place(k, right - kw, y + H + GY); right -= kw + gap(p); });
   const first = pos.get(p.kids[0]), last = pos.get(p.kids[p.kids.length - 1]);
   pos.set(p, { x: first ? (first.x + last.x) / 2 : left + (w - W) / 2, y });
 }
 
-function svgMarkup() {
+// التخطيط الطولي: الفروع في صفوف تحت بعضها، ويربطها خط جانبي
+function placePortrait() {
+  const heads = [base];
+  while (heads[heads.length - 1].kids.length === 1) heads.push(heads[heads.length - 1].kids[0]);
+  const fork = heads[heads.length - 1];
+  if (fork.kids.length < 2) { place(base, 20, 20); return { w: width(base) + 40 }; }
+  const limit = Math.max(900, Math.max(...fork.kids.map(width)) + W + GX * 3);
+  const rows = [[]];
+  let used = 0;
+  fork.kids.forEach((k) => {
+    if (used && used + GX * 3 + width(k) > limit) { rows.push([]); used = 0; }
+    used += (used ? GX * 3 : 0) + width(k);
+    rows[rows.length - 1].push(k);
+  });
+  const rowWidth = (r) => r.reduce((s, k) => s + width(k), 0) + GX * 3 * (r.length - 1);
+  const total = Math.max(...rows.map(rowWidth));
+  let y = 20;
+  heads.forEach((p) => { pos.set(p, { x: 20 + (total - W) / 2, y }); y += H + GY; });
+  rows.forEach((r) => {
+    let right = 20 + (total + rowWidth(r)) / 2;
+    r.forEach((k) => { place(k, right - width(k), y); right -= width(k) + GX * 3; });
+    y += Math.max(...r.map(depth)) * (H + GY) + 14;
+  });
+  return { w: total + 70, fork, trunk: total + 45 };
+}
+
+function svgMarkup(portrait = false) {
   pos = new Map();
-  place(base, 20, 20);
-  size = { w: width(base) + 40, h: Math.max(...[...pos.values()].map((q) => q.y)) + H + 20 };
+  let info;
+  if (portrait) info = placePortrait();
+  else { place(base, 20, 20); info = { w: width(base) + 40 }; }
+  size = { w: info.w, h: Math.max(...[...pos.values()].map((q) => q.y)) + H + 20 };
   const path = new Set(chain(selected));
   let lines = "", hot = "", nodes = "";
   pos.forEach((q, p) => {
     p.kids.forEach((k) => {
-      const c = pos.get(k), px = q.x + W / 2;
-      let d;
-      if (stacked(p)) {
-        const spine = c.x + W + INDENT / 2;
-        d = `M${px} ${q.y + H}V${q.y + H + SY}H${spine}V${c.y + H / 2}H${c.x + W}`;
-      } else {
-        d = `M${px} ${q.y + H}V${q.y + H + GY / 2}H${c.x + W / 2}V${c.y}`;
-      }
-      const line = `<path d="${d}" fill="none" stroke="${path.has(k) ? "#d97706" : k.color}" stroke-width="${path.has(k) ? 4 : 1.6}"/>`;
+      const c = pos.get(k), px = q.x + W / 2, cx = c.x + W / 2;
+      const d = p === info.fork
+        ? `M${px} ${q.y + H}V${q.y + H + GY / 2}H${info.trunk}V${c.y - GY / 2}H${cx}V${c.y}`
+        : `M${px} ${q.y + H}V${q.y + H + GY / 2}H${cx}V${c.y}`;
+      // في التخطيط الطولي: الخط المشترك بلون واحد، ولون الفرع من فوق صاحبه
+      if (p === info.fork) lines = `<path d="${d}" fill="none" stroke="#0b3d2e" stroke-width="1.8"/>` + lines;
+      const own = p === info.fork ? `M${cx} ${c.y - GY / 2}V${c.y}` : d;
+      const line = `<path d="${own}" fill="none" stroke="${path.has(k) ? "#d97706" : k.color}" stroke-width="${path.has(k) ? 4 : 1.8}"/>`;
       if (path.has(k)) hot += line; else lines += line;
     });
     const mark = hits.has(p) || p === selected;
+    const text = (y, s, t, extra = "") => `<text x="${W / 2}" y="${y}" text-anchor="middle" direction="rtl" font-size="${s}" ${extra}>${t}</text>`;
     nodes += `<g class="node" data-code="${p.code}" tabindex="0" role="button" aria-label="${p.name} ${p.code}" transform="translate(${q.x} ${q.y})">
 <rect class="box" width="${W}" height="${H}" rx="11" fill="${p.dead ? "#e1e3e6" : "#fffdf8"}" stroke="${mark ? "#d97706" : p.dead ? "#8b929c" : "#c8a14a"}" stroke-width="${mark ? 4 : 1.4}"/>
-<rect x="12" width="${W - 24}" height="5" rx="2.5" fill="${p.color}"/>
-<text x="${W / 2}" y="27" text-anchor="middle" direction="rtl" font-family="Amiri,serif" font-weight="700" font-size="18" fill="#10291f">${p.name}</text>
-<text x="${W / 2}" y="47" text-anchor="middle" direction="rtl" font-family="Tajawal,sans-serif" font-size="11" fill="#4b5563">${p.code}${p.dead ? " · رحمه الله" : ""}</text></g>`;
+${text(p.dead ? 24 : 30, 17, p.name, 'font-family="Amiri,serif" font-weight="700" fill="#10291f"')}
+${text(p.dead ? 42 : 50, 11, p.code, 'font-family="Tajawal,sans-serif" fill="#4b5563"')}
+${p.dead ? text(57, 10, "رحمه الله", 'font-family="Tajawal,sans-serif" fill="#4b5563"') : ""}</g>`;
   });
   return lines + hot + nodes;
 }
@@ -348,10 +383,19 @@ $("out").onclick = () => zoom(0.8);
 $("fit").onclick = fit;
 
 // ===== تصدير صورة وطباعة =====
-$("png").onclick = () => {
-  const body = svgMarkup();
-  const scale = Math.min(3, 8000 / size.w, Math.sqrt(16e6 / (size.w * size.h))); // حدود الجوال
-  const file = `<svg xmlns="http://www.w3.org/2000/svg" direction="ltr" width="${size.w * scale}" height="${size.h * scale}" viewBox="0 0 ${size.w} ${size.h}"><rect width="100%" height="100%" fill="#f8f5ec"/>${body}</svg>`;
+// صفحة نظيفة (بدون تمييز) بالاتجاه المختار
+function sheet(portrait) {
+  const keep = [selected, hits];
+  selected = null; hits = new Set();
+  const body = svgMarkup(portrait), T = 80;
+  const w = size.w, h = size.h + T;
+  [selected, hits] = keep;
+  draw(); // إعادة تخطيط الشاشة
+  return { w, h, svg: `<svg xmlns="http://www.w3.org/2000/svg" direction="ltr" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#f8f5ec"/><text x="${w / 2}" y="55" text-anchor="middle" direction="rtl" font-family="Amiri,serif" font-weight="700" font-size="40" fill="#0b3d2e">شجرة عائلة آل بن سعد</text><g transform="translate(0 ${T})">${body}</g></svg>` };
+}
+function savePng(portrait) {
+  const page = sheet(portrait);
+  const scale = Math.min(3, 8000 / page.w, 8000 / page.h, Math.sqrt(16e6 / (page.w * page.h))); // حدود الجوال
   const img = new Image();
   img.onload = () => {
     const c = document.createElement("canvas");
@@ -359,20 +403,35 @@ $("png").onclick = () => {
     c.getContext("2d").drawImage(img, 0, 0);
     c.toBlob((blob) => {
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob); a.download = "BinSaad-family.png"; a.click();
+      a.href = URL.createObjectURL(blob); a.download = `BinSaad-${portrait ? "portrait" : "landscape"}.png`; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     });
   };
-  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(file);
-};
-let saved;
-addEventListener("beforeprint", () => {
-  saved = { ...view };
-  svg.setAttribute("viewBox", `0 0 ${size.w} ${size.h}`);
-  world.removeAttribute("transform");
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(page.svg.replace("<svg ", `<svg width="${page.w * scale}" height="${page.h * scale}" `));
+}
+let portraitPrint = false, prepared = false;
+function preparePaper() {
+  $("page").textContent = `@page{size:A4 ${portraitPrint ? "portrait" : "landscape"};margin:8mm}`;
+  $("paper").className = portraitPrint ? "portrait" : "";
+  $("paper").innerHTML = sheet(portraitPrint).svg;
+  prepared = true;
+}
+addEventListener("beforeprint", () => { if (!prepared) preparePaper(); });
+addEventListener("afterprint", () => { prepared = false; });
+let kind = "png";
+const chooser = $("export");
+$("png").onclick = () => { kind = "png"; chooser.showModal(); };
+$("print").onclick = () => { kind = "pdf"; chooser.showModal(); };
+chooser.querySelectorAll("[data-o]").forEach((b) => {
+  b.onclick = () => {
+    chooser.close();
+    const portrait = b.dataset.o === "portrait";
+    if (kind === "png") return savePng(portrait);
+    portraitPrint = portrait;
+    preparePaper();
+    print();
+  };
 });
-addEventListener("afterprint", () => { svg.removeAttribute("viewBox"); view = saved || view; apply(); });
-$("print").onclick = () => print();
 
 // ===== التشغيل =====
 const people = [...all.values()];
