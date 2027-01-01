@@ -65,6 +65,7 @@ dialog p{margin:6px 0;line-height:1.7}
   #paper.portrait svg{height:272mm}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+#problems{background:#fee2e2;color:#991b1b;white-space:pre-line;padding:8px 14px;max-height:30vh;overflow:auto;font-size:.85rem}
 </style>
 </head>
 <body>
@@ -79,6 +80,7 @@ dialog p{margin:6px 0;line-height:1.7}
     <button id="png" type="button">صورة</button>
     <button id="print" type="button">PDF</button>
   </nav>
+  <p id="problems" hidden></p>
   <main>
     <div id="canvas"></div>
     <div id="list" hidden></div>
@@ -109,62 +111,57 @@ dialog p{margin:6px 0;line-height:1.7}
   </dialog>
   <div id="paper"></div>
   <style id="page"></style>
-  <script>
-// بيانات العائلة — عدّل هذا الملف فقط لإضافة أو تغيير الأفراد.
-// n = الاسم ، d: 1 = متوفى ، c = الأبناء بالترتيب.
-// الرمز (1.1.3.2) يُحسب تلقائياً من الترتيب، فأضف المولود الجديد في آخر قائمة إخوته.
-window.FAMILY = {n:"سعد", d:1, c:[
-  {n:"علي", d:1, c:[
-    {n:"سعد الأول", d:1},
-    {n:"عبدالله", d:1, c:[
-      {n:"علي", c:[{n:"سعد"},{n:"عبدالله"}]},
-      {n:"سعد", c:[{n:"عبدالعزيز"},{n:"عبدالله"}]},
-      {n:"فرحان", d:1},
-      {n:"سعيد", c:[{n:"يزن"},{n:"جهاد"},{n:"محمد"}]},
-      {n:"عبدالعزيز", d:1},
-      {n:"عمر"}
-    ]},
-    {n:"سعيد", d:1, c:[
-      {n:"عبدالله", c:[{n:"محمد", d:1}]},
-      {n:"محمد"},
-      {n:"فراج", c:[{n:"لؤي"},{n:"وائل"},{n:"مؤيد"}]},
-      {n:"فايز", c:[{n:"هيثم"},{n:"حسام"}]},
-      {n:"صالح"},
-      {n:"عبدالرحمن", c:[{n:"باسل"}]}
-    ]},
-    {n:"فراج", c:[
-      {n:"سعيد", c:[{n:"سعد"},{n:"فهد"},{n:"سلطان"}]},
-      {n:"خالد", c:[{n:"فراج"},{n:"ناصر"}]},
-      {n:"سلطان", c:[{n:"عبدالعزيز"}]}
-    ]},
-    {n:"سعد الثاني", c:[{n:"راكان"},{n:"شعلان"},{n:"هتان"}]},
-    {n:"فرحان", d:1, c:[
-      {n:"علي", c:[{n:"إلياس"},{n:"إبراهيم"}]},
-      {n:"سعد"}
-    ]}
-  ]}
-]};
-</script>
-  <script>
+    <script>
 "use strict";
+(async () => {
 const $ = (id) => document.getElementById(id);
 const COLORS = ["#8a5a00", "#1d6f5f", "#1f5c99", "#8b3a62", "#6b4fa0", "#a8452a"];
 const W = 96, H = 66, GX = 10, GY = 44;
 const all = new Map();
 
-// ترقيم تلقائي وربط كل فرد بأبيه
-(function index(src, parent, code) {
-  const p = { code, name: src.n, dead: !!src.d, parent, kids: [] };
-  const top = code.split(".")[2];
+function chain(p) { return p ? [p, ...chain(p.parent)] : []; }
+// قراءة ملف العائلة
+const digits = (t) => t.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
+const problems = [];
+let source = "";
+try {
+  const res = await fetch("family.txt", { cache: "no-cache" });
+  if (res.ok) source = await res.text();
+} catch {}
+source.split("\n").forEach((line, i) => {
+  line = line.trim();
+  if (!line || line.startsWith("#")) return;
+  const [code = "", name = "", sex = "", state = ""] = line.split(/[,،]/).map((x) => x.trim());
+  const id = digits(code), at = `السطر ${i + 1}: `;
+  if (!/^1(\.[1-9]\d*)*$/.test(id)) return problems.push(at + "الرمز غير صحيح");
+  if (!name) return problems.push(at + "الاسم ناقص");
+  if (all.has(id)) return problems.push(at + `الرمز ${id} مكرر`);
+  if (!/^(ذكر|أنثى|انثى)$/.test(sex)) problems.push(at + "الجنس يجب أن يكون ذكر أو أنثى");
+  if (state && !/^(حي|حية|متوفى|متوفي|متوفاة)$/.test(state)) problems.push(at + "الحالة يجب أن تكون حي أو متوفى");
+  all.set(id, { code: id, name: name.replace(/[<>&"]/g, ""), female: /^(أنثى|انثى)$/.test(sex), dead: state.startsWith("متوف"), parent: null, kids: [] });
+});
+// ربط كل فرد بأبيه من رمزه ، بترتيب الأرقام
+[...all.values()].sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true })).forEach((p) => {
+  const top = p.code.split(".")[2];
   p.color = top ? COLORS[(top - 1) % COLORS.length] : "#0b3d2e";
-  all.set(code, p);
-  (src.c || []).forEach((c, i) => p.kids.push(index(c, p, `${code}.${i + 1}`)));
-  return p;
-})(window.FAMILY, null, "1");
+  if (p.code === "1") return;
+  p.parent = all.get(p.code.slice(0, p.code.lastIndexOf("."))) || null;
+  if (p.parent) p.parent.kids.push(p);
+  else problems.push(`${p.name} (${p.code}): لا يوجد أب بهذا الرمز`);
+});
+for (const [code, p] of all) if (!chain(p).some((x) => x.code === "1")) all.delete(code);
+if (!all.has("1")) {
+  problems.unshift(source ? "يجب أن يوجد شخص رمزه 1" : "تعذر قراءة ملف family.txt");
+}
+if (problems.length) {
+  $("problems").textContent = problems.join("\n");
+  $("problems").hidden = false;
+}
+if (!all.has("1")) return;
 
 const root = all.get("1");
-const chain = (p) => (p ? [p, ...chain(p.parent)] : []);
-const lineage = (p) => chain(p).map((x) => x.name).join(" بن ");
+const lineage = (p) => chain(p).map((x, i, a) => x.name + (i < a.length - 1 ? (x.female ? " بنت " : " بن ") : "")).join("");
+const mercy = (p) => (p.female ? "رحمها الله" : "رحمه الله");
 const norm = (t) => t.trim()
   .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
   .replace(/[إأآ]/g, "ا").replace(/ؤ/g, "و").replace(/[ئى]/g, "ي").replace(/ة/g, "ه")
@@ -239,7 +236,7 @@ function svgMarkup(portrait = false) {
 <rect class="box" width="${W}" height="${H}" rx="11" fill="${p.dead ? "#e1e3e6" : "#fffdf8"}" stroke="${mark ? "#d97706" : p.dead ? "#8b929c" : "#c8a14a"}" stroke-width="${mark ? 4 : 1.4}"/>
 ${text(p.dead ? 24 : 30, 17, p.name, 'font-family="Amiri,serif" font-weight="700" fill="#10291f"')}
 ${text(p.dead ? 42 : 50, 11, p.code, 'font-family="Tajawal,sans-serif" fill="#4b5563"')}
-${p.dead ? text(57, 10, "رحمه الله", 'font-family="Tajawal,sans-serif" fill="#4b5563"') : ""}</g>`;
+${p.dead ? text(57, 10, mercy(p), 'font-family="Tajawal,sans-serif" fill="#4b5563"') : ""}</g>`;
   });
   return lines + hot + nodes;
 }
@@ -318,7 +315,7 @@ canvas.addEventListener("keydown", (e) => {
 
 // ===== عرض القائمة (مناسب للجوال بالطول) =====
 function renderList() {
-  const item = (p) => `<li style="--c:${p.color}"><button type="button" data-code="${p.code}" class="${p.dead ? "dead" : ""} ${hits.has(p) ? "hit" : ""}">${p.name} <small>${p.code}${p.dead ? " · رحمه الله" : ""}</small></button>${
+  const item = (p) => `<li style="--c:${p.color}"><button type="button" data-code="${p.code}" class="${p.dead ? "dead" : ""} ${hits.has(p) ? "hit" : ""}">${p.name} <small>${p.code}${p.dead ? " · " + mercy(p) : ""}</small></button>${
     p.kids.length ? `<ul style="--c:${p.kids[0].color}">${p.kids.map(item).join("")}</ul>` : ""}</li>`;
   $("list").innerHTML = `<ul>${item(base)}</ul>`;
 }
@@ -335,7 +332,7 @@ function open(p) {
   draw();
   $("c-name").textContent = p.name;
   $("c-lineage").textContent = lineage(p);
-  $("c-info").textContent = `${p.dead ? "رحمه الله" : "على قيد الحياة"} · الرمز ${p.code} · الجيل ${chain(p).length} · الأبناء ${p.kids.length}`;
+  $("c-info").textContent = `${p.dead ? mercy(p) : "على قيد الحياة"} · الرمز ${p.code} · الجيل ${chain(p).length} · الأبناء ${p.kids.length}`;
   $("c-kids").replaceChildren(...p.kids.map((k) => {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = k.name; b.onclick = () => open(k);
@@ -446,6 +443,7 @@ function fromHash() {
 }
 addEventListener("hashchange", fromHash);
 fromHash();
+})();
 </script>
 </body>
 </html>
