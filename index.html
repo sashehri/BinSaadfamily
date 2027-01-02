@@ -29,12 +29,13 @@ main{position:relative;flex:1;min-height:0;border-top:1px solid #e3d5ae}
 #canvas .node:focus-visible rect.box{stroke:#2563eb;stroke-width:3}
 #list{overflow:auto;padding:8px 10px 70px}
 #list ul{list-style:none}
-#list ul ul{padding-inline-start:28px}
+#list ul ul{padding-inline-start:16px}
 #list li{position:relative;padding-top:8px}
-#list ul ul>li::before{content:"";position:absolute;inset-inline-start:-14px;top:0;bottom:0;border-inline-start:2px solid var(--c)}
+#list ul ul>li::before{content:"";position:absolute;inset-inline-start:-8px;top:0;bottom:0;border-inline-start:2px solid var(--c)}
 #list ul ul>li:last-child::before{bottom:auto;height:30px}
-#list ul ul>li::after{content:"";position:absolute;inset-inline-start:-14px;top:30px;width:14px;border-top:2px solid var(--c)}
-#list button{display:block;width:100%;height:44px;text-align:start;white-space:nowrap}
+#list ul ul>li::after{content:"";position:absolute;inset-inline-start:-8px;top:30px;width:8px;border-top:2px solid var(--c)}
+#list button{display:block;width:100%;height:44px;text-align:start;white-space:nowrap;overflow:hidden;line-height:1.2;padding:2px 10px}
+#list small{display:block;font-size:11px;font-weight:400}
 #list button.family{border:2px dashed #9e7f3a;border-radius:999px;background:#f3ead0}
 #list button.dead{background:#e5e7eb;color:#1f2937}
 #list button.hit{box-shadow:0 0 0 3px #c8a14a}
@@ -144,8 +145,6 @@ source.split("\n").forEach((line, i) => {
 });
 // ربط كل فرد بأبيه من رمزه ، بترتيب الأرقام
 [...all.values()].sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true })).forEach((p) => {
-  const top = p.code.split(".")[2];
-  p.color = top ? COLORS[(top - 1) % COLORS.length] : "#0b3d2e";
   if (p.code === "1") return;
   p.parent = all.get(p.code.slice(0, p.code.lastIndexOf("."))) || null;
   if (p.parent) p.parent.kids.push(p);
@@ -160,6 +159,11 @@ if (problems.length) {
   $("problems").hidden = false;
 }
 if (!all.has("1")) return;
+const hub = [...all.values()].reduce((a, b) => (b.kids.length > a.kids.length ? b : a));
+all.forEach((p) => {
+  const branch = p.code.startsWith(hub.code + ".") ? p.code.slice(hub.code.length + 1).split(".")[0] : 0;
+  p.color = branch ? COLORS[(branch - 1) % COLORS.length] : "#0b3d2e";
+});
 
 const root = all.get("1");
 const lineage = (p) => chain(p).map((x, i, a) => x.name + (i < a.length - 1 ? (x.female ? " بنت " : " بن ") : "")).join("");
@@ -174,7 +178,7 @@ let base = root, selected = null, hits = new Set(), pos = new Map();
 let size = { w: 0, h: 0 }, view = { x: 0, y: 0, k: 1 };
 
 // ===== التخطيط: كل جيل في صف أفقي =====
-const gap = (p) => (p.code === "1.1" ? GX * 3 : GX); // مسافة أوسع بين الفروع الكبيرة
+const gap = (p) => (p === hub ? GX * 3 : GX); // مسافة أوسع بين الفروع الكبيرة
 const span = (p) => p.kids.reduce((s, k) => s + width(k), 0) + gap(p) * Math.max(0, p.kids.length - 1);
 const width = (p) => Math.max(W, span(p));
 const depth = (p) => 1 + Math.max(0, ...p.kids.map(depth));
@@ -188,8 +192,12 @@ function place(p, left, y) {
 
 // التخطيط الطولي: الفروع في صفوف تحت بعضها، ويربطها خط جانبي
 function placePortrait() {
-  const heads = [base];
-  while (heads[heads.length - 1].kids.length === 1) heads.push(heads[heads.length - 1].kids[0]);
+  let heads = chain(hub).reverse();
+  if (heads.includes(base)) heads = heads.slice(heads.indexOf(base));
+  else {
+    heads = [base];
+    while (heads[heads.length - 1].kids.length === 1) heads.push(heads[heads.length - 1].kids[0]);
+  }
   const fork = heads[heads.length - 1];
   if (fork.kids.length < 2) { place(base, 20, 20); return { w: width(base) + 40 }; }
   const limit = Math.max(900, Math.max(...fork.kids.map(width)) + W + GX * 3);
@@ -203,7 +211,17 @@ function placePortrait() {
   const rowWidth = (r) => r.reduce((s, k) => s + width(k), 0) + GX * 3 * (r.length - 1);
   const total = Math.max(...rows.map(rowWidth));
   let y = 20;
-  heads.forEach((p) => { pos.set(p, { x: 20 + (total - W) / 2, y }); y += H + GY; });
+  const mid = 20 + (total - W) / 2;
+  heads.forEach((p, i) => {
+    pos.set(p, { x: mid, y });
+    y += H + GY;
+    if (p === fork) return;
+    let right = mid - GX * 3, deep = 1;
+    p.kids.filter((k) => k !== heads[i + 1]).forEach((k) => {
+      place(k, right - width(k), y); right -= width(k) + GX; deep = Math.max(deep, depth(k));
+    });
+    y += (deep - 1) * (H + GY);
+  });
   rows.forEach((r) => {
     let right = 20 + (total + rowWidth(r)) / 2;
     r.forEach((k) => { place(k, right - width(k), y); right -= width(k) + GX * 3; });
@@ -237,14 +255,14 @@ function svgMarkup(portrait = false) {
       const words = p.name.split(" "), lines2 = [words.slice(0, 2).join(" "), words.slice(2).join(" ")];
       nodes += `<g class="node" data-code="${p.code}" tabindex="0" role="button" aria-label="${p.name}" transform="translate(${q.x} ${q.y})">
 <circle class="box" cx="${W / 2}" cy="48" r="48" fill="#f3ead0" stroke="${mark ? "#d97706" : "#9e7f3a"}" stroke-width="${mark ? 4 : 2}" stroke-dasharray="6 4"/>
-${lines2.map((t, i) => `<text x="${W / 2}" y="${45 + i * 20}" text-anchor="middle" direction="rtl" font-size="14" font-family="Amiri,serif" font-weight="700" fill="#5c4813">${t}</text>`).join("")}</g>`;
+${lines2.map((t, i) => `<text x="${W / 2}" y="${(lines2[1] ? 45 : 54) + i * 20}" text-anchor="middle" direction="rtl" font-size="14" font-family="Amiri,serif" font-weight="700" fill="#5c4813">${t}</text>`).join("")}</g>`;
       return;
     }
     const text = (y, s, t, extra = "") => `<text x="${W / 2}" y="${y}" text-anchor="middle" direction="rtl" font-size="${s}" ${extra}>${t}</text>`;
     nodes += `<g class="node" data-code="${p.code}" tabindex="0" role="button" aria-label="${p.name} ${p.code}" transform="translate(${q.x} ${q.y})">
 <rect class="box" width="${W}" height="${H}" rx="11" fill="${p.dead ? "#e1e3e6" : "#fffdf8"}" stroke="${mark ? "#d97706" : p.dead ? "#8b929c" : "#c8a14a"}" stroke-width="${mark ? 4 : 1.4}"/>
-${text(p.dead ? 24 : 30, 17, p.name, 'font-family="Amiri,serif" font-weight="700" fill="#10291f"')}
-${text(p.dead ? 42 : 50, 11, p.code, 'font-family="Tajawal,sans-serif" fill="#4b5563"')}
+${text(p.dead ? 24 : 30, p.name.length > 11 ? 14 : 17, p.name, 'font-family="Amiri,serif" font-weight="700" fill="#10291f"')}
+${text(p.dead ? 42 : 50, p.code.length > 17 ? 10 : 11, p.code, 'font-family="Tajawal,sans-serif" fill="#4b5563"')}
 ${p.dead ? text(57, 10, mercy(p), 'font-family="Tajawal,sans-serif" fill="#4b5563"') : ""}</g>`;
   });
   return lines + hot + nodes;
@@ -358,7 +376,7 @@ $("c-share").onclick = async () => {
 
 // ===== البحث والفروع =====
 $("branch").replaceChildren(new Option("كل العائلة", "1"),
-  ...all.get("1.1").kids.filter((p) => p.kids.length).map((p) => new Option(`ذرية ${p.name} (${p.code})`, p.code)));
+  ...hub.kids.filter((p) => p.kids.length).map((p) => new Option(`ذرية ${p.name} (${p.code})`, p.code)));
 function setTop(code) {
   base = all.get(code); $("branch").value = code;
   draw(); renderList(); home();
